@@ -53,6 +53,8 @@ jobs:
         run: for i in $(seq 9); do pytest -s -m kill || exit 1; done
       - name: Tests on the emulator
         run: pytest
+      - name: Benchmark on real Redis 7 (for information)
+        run: for i in 1 2 3; do python benchmarks/throughput.py --url redis://127.0.0.1:6379/0; done
 
   docker:
     runs-on: ubuntu-latest
