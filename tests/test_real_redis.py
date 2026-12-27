@@ -23,7 +23,7 @@ async def test_full_redis_refuses_new_jobs_but_loses_none(broker: Broker) -> Non
     ids = [(await add(broker)).job_id for _ in range(3)]
     await broker.redis.config_set("maxmemory", 1)
     try:
-        with pytest.raises(ResponseError, match="OOM"):
+        with pytest.raises(ResponseError, match="maxmemory"):
             await add(broker, job_id="refused", unique_key="u")
         done, failed, back = await broker.claim("w", 60_000, 3)
         assert await broker.complete(done) is Verdict.OK
