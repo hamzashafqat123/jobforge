@@ -1,0 +1,43 @@
+services:
+  redis:
+    image: redis:7
+    # Save every write to the append-only file once a second, and refuse new jobs when memory
+    # is full instead of evicting old ones.
+    command: redis-server --appendonly yes --appendfsync everysec --maxmemory-policy noeviction
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  worker:
+    build: .
+    command: jobforge worker --app jobforge.demo.jobs:forge --concurrency 3 --lease 4 --grace 8
+    environment: &app-env
+      JOBFORGE_REDIS_URL: redis://redis:6379/0
+    restart: always   # the demo has a job that crashes its worker
+    stop_grace_period: 20s
+    deploy:
+      replicas: 2
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  dashboard:
+    build: .
+    environment: *app-env
+    ports:
+      - "127.0.0.1:8107:8107"   # no login, so local only
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8107/api/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  redis-data:

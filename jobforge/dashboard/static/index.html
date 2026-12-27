@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobForge · crash-safe job queue</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root { --cream:#f1eee8; --card:#fbfaf7; --ink:#0b0b0b; --teal:#0e4f4a; --coral:#ff6f5e;
+          --brick:#a8321f; --line:#d9d4ca; --muted:#5d5a55; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--cream); color:var(--ink); font:15px/1.5 "Inter Tight",system-ui,sans-serif; }
+  main { max-width:1120px; margin:0 auto; padding:40px 24px 56px; }
+  h1, h2, .figure { font-family:"Instrument Serif",Georgia,serif; font-weight:400; margin:0; }
+  h1 { font-size:56px; line-height:1; }
+  h2 { font-size:26px; line-height:1.2; }
+  p { margin:0; }
+  a { color:var(--teal); }
+  header { display:flex; justify-content:space-between; align-items:flex-end; gap:24px; flex-wrap:wrap;
+           border-bottom:1px solid var(--ink); padding-bottom:20px; margin-bottom:24px; }
+  header p { color:var(--muted); max-width:560px; margin-top:10px; }
+  .states { display:grid; grid-template-columns:repeat(6,1fr); border:1px solid var(--line);
+            border-radius:10px; background:var(--card); }
+  .states div { padding:16px 18px; border-left:1px solid var(--line); }
+  .states div:first-child { border-left:0; }
+  .states span { display:block; color:var(--muted); font-size:13px; }
+  .figure { font-size:40px; line-height:1.1; font-variant-numeric:tabular-nums; }
+  .dead .figure { color:var(--brick); }
+  .proof { display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; margin:14px 0 24px;
+           padding:12px 18px; border-radius:10px; background:var(--teal); color:#fff; }
+  .proof.bad { background:var(--brick); }
+  .proof b { font-weight:600; }
+  .proof small { font-size:13px; opacity:.85; }
+  .grid { display:grid; grid-template-columns:320px minmax(0,1fr); gap:22px; align-items:start; }
+  .grid > div { display:grid; gap:22px; min-width:0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:20px; min-width:0; }
+  .hint { color:var(--muted); font-size:13px; }
+  .buttons { display:grid; gap:10px; margin-top:14px; }
+  button { font:inherit; font-weight:500; text-align:left; padding:10px 14px; border:1px solid var(--ink);
+           border-radius:8px; background:transparent; color:var(--ink); cursor:pointer; }
+  button small { display:block; font-weight:400; color:var(--muted); }
+  button:hover { background:#ece7dd; }
+  button:focus-visible { outline:3px solid var(--coral); outline-offset:2px; }
+  button.main { background:var(--teal); border-color:var(--teal); color:#fff; }
+  button.main small { color:#d5e4e2; }
+  button.small { padding:4px 10px; font-size:13px; }
+  .bars { display:flex; align-items:flex-end; gap:3px; height:90px; margin-top:14px; border-bottom:1px solid var(--ink); }
+  .bars i { flex:1; min-height:1px; background:var(--teal); border-radius:2px 2px 0 0; }
+  .axis { display:flex; justify-content:space-between; }
+  .scroll { overflow:auto; max-height:430px; margin-top:12px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+  th { text-align:left; font-weight:500; color:var(--muted); position:sticky; top:0; background:var(--card); }
+  th, td { padding:6px 12px 6px 0; border-bottom:1px solid var(--line); white-space:nowrap; }
+  td.wide { white-space:normal; min-width:170px; overflow-wrap:anywhere; }
+  .tag { display:inline-block; padding:0 8px; border-radius:99px; border:1px solid var(--line); }
+  .tag.good { background:#dbe8e5; border-color:#dbe8e5; color:var(--teal); }
+  .tag.bad { background:#ffe0db; border-color:#ffe0db; color:var(--brick); }
+  @media (max-width:860px) {
+    h1 { font-size:44px; }
+    .grid { grid-template-columns:minmax(0,1fr); }
+    .states { grid-template-columns:repeat(3,1fr); }
+    .states div { border-left:0; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>JobForge</h1>
+      <p>A background job queue on Redis. Kill a worker in the middle of a job: its lease runs
+         out, the job gets a new fencing token, and another worker takes over.</p>
+    </div>
+    <p class="hint"><a href="/docs">API docs</a> · Hamza Shafqat</p>
+  </header>
+
+  <section class="states" aria-label="Jobs by state">
+    <div><span>Ready</span><p class="figure" id="ready">–</p></div>
+    <div><span>Running</span><p class="figure" id="running">–</p></div>
+    <div><span>Retrying</span><p class="figure" id="retrying">–</p></div>
+    <div><span>Scheduled</span><p class="figure" id="scheduled">–</p></div>
+    <div><span>Completed</span><p class="figure" id="completed">–</p></div>
+    <div class="dead"><span>Dead</span><p class="figure" id="dead">–</p></div>
+  </section>
+
+  <p class="proof" id="proof" role="status"><b id="verdict">Connecting</b><small id="sum"></small></p>
+
+  <div class="grid">
+    <div>
+      <section class="card">
+        <h2>Add jobs</h2>
+        <div class="buttons">
+          <button class="main" data-kind="succeed" data-count="20">20 jobs that succeed<small>Half a second to two seconds each</small></button>
+          <button data-kind="fail">A job that fails<small>Two retries with backoff, then dead</small></button>
+          <button data-kind="crash_once">A job that crashes its worker once<small>The next worker finishes it</small></button>
+          <button data-kind="crash_always">A job that crashes every worker<small>Buried after three lost workers</small></button>
+        </div>
+        <p class="hint" id="message" role="status" style="margin-top:10px">Crashes end the real worker process. A supervisor starts a new one.</p>
+      </section>
+      <section class="card">
+        <h2>Throughput</h2>
+        <p class="hint"><span id="rate">0</span> completed in the last minute</p>
+        <div class="bars" id="bars" role="img" aria-label="Jobs completed per five seconds"></div>
+        <p class="hint axis"><span>2 min ago</span><span id="peak"></span><span>now</span></p>
+      </section>
+    </div>
+    <div>
+      <section class="card">
+        <h2>What just happened</h2>
+        <p class="hint"><span id="expired">0</span> leases expired, <span id="fenced">0</span> late reports refused.
+          Tokens are shown by their last six digits.</p>
+        <div class="scroll" tabindex="0" aria-label="Recent events"><table>
+          <thead><tr><th>Time</th><th>Event</th><th>Job</th><th>Task</th><th>Token</th><th>Detail</th></tr></thead>
+          <tbody id="events"></tbody></table></div>
+      </section>
+      <section class="card">
+        <h2>Dead jobs</h2>
+        <p class="hint" id="nodead">None. Jobs that run out of attempts wait here until someone replays them.</p>
+        <div class="scroll" id="deadbox" tabindex="0" aria-label="Dead jobs" hidden><table>
+          <thead><tr><th>Job</th><th>Task</th><th>Reason</th><th></th></tr></thead>
+          <tbody id="deadrows"></tbody></table></div>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const GOOD = ["completed"], BAD = ["dead", "lease expired", "fenced off", "retrying"];
+
+  async function api(path, options) {
+    const response = await fetch(path, options);
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.detail || response.statusText);
+    return body;
+  }
+  // Text only: error messages come from jobs and must never be treated as HTML.
+  function cell(content, wide) {
+    const td = document.createElement("td");
+    if (wide) td.className = "wide";
+    td.append(content);
+    return td;
+  }
+  function row(...cells) {
+    const tr = document.createElement("tr");
+    tr.append(...cells);
+    return tr;
+  }
+  function tag(what) {
+    const span = document.createElement("span");
+    span.className = "tag" + (GOOD.includes(what) ? " good" : BAD.includes(what) ? " bad" : "");
+    span.textContent = what;
+    return span;
+  }
+  function draw(stats, events, dead) {
+    for (const name of ["ready", "running", "retrying", "scheduled", "completed", "dead"])
+      $(name).textContent = stats[name];
+    $("proof").classList.toggle("bad", stats.unaccounted !== 0);
+    $("verdict").textContent = `${stats.unaccounted} jobs lost`;
+    $("sum").textContent = `${stats.accepted} accepted = ${stats.completed} completed + ${stats.dead} dead + `
+      + `${stats.ready + stats.running + stats.retrying + stats.scheduled} still to do`;
+    $("expired").textContent = stats.expired_leases;
+    $("fenced").textContent = stats.fenced_off;
+    $("rate").textContent = stats.completed_last_minute;
+    const peak = Math.max(1, ...stats.per_bucket);
+    $("peak").textContent = `highest bar: ${Math.max(...stats.per_bucket)} in 5 s`;
+    $("bars").replaceChildren(...stats.per_bucket.map(n => {
+      const bar = document.createElement("i");
+      bar.style.height = `${100 * n / peak}%`;
+      bar.title = `${n} in 5 s`;
+      return bar;
+    }));
+    $("events").replaceChildren(...events.map(e => row(
+      cell(new Date(e.at_ms).toLocaleTimeString("en-GB")), cell(tag(e.what)), cell(e.job_id.slice(0, 8)),
+      cell(e.name), cell(e.fence.slice(-6)), 
+      cell(e.what === "claimed" ? "by worker " + e.detail.slice(-6) : e.detail, true))));
+    $("nodead").hidden = dead.length > 0;
+    $("deadbox").hidden = dead.length === 0;
+    $("deadrows").replaceChildren(...dead.map(job => {
+      const button = document.createElement("button");
+      button.className = "small";
+      button.textContent = "Replay";
+      button.setAttribute("aria-label", `Replay job ${job.job_id.slice(0, 8)}`);
+      button.onclick = () => act(() => api(`/api/dead/${encodeURIComponent(job.job_id)}/replay`, {method: "POST"}), "Replayed.");
+      return row(cell(job.job_id.slice(0, 8)), cell(job.name), cell(job.error, true), cell(button));
+    }));
+  }
+  async function refresh() {
+    // Leave the table alone while a Replay button has the keyboard focus.
+    if (document.activeElement?.closest("#deadrows")) return;
+    try {
+      draw(...await Promise.all([api("/api/stats"), api("/api/events?limit=40"), api("/api/dead")]));
+    } catch (error) {
+      $("proof").classList.add("bad");
+      $("verdict").textContent = "No connection";
+      $("sum").textContent = error.message;
+    }
+  }
+  async function act(call, done) {
+    try { await call(); $("message").textContent = done; }
+    catch (error) { $("message").textContent = error.message; }
+    document.activeElement?.blur();
+    refresh();
+  }
+  for (const button of document.querySelectorAll("[data-kind]"))
+    button.onclick = () => act(() => api("/api/jobs", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({kind: button.dataset.kind, count: Number(button.dataset.count || 1)}),
+    }), "Added.");
+  (async function loop() { await refresh(); setTimeout(loop, 1000); })();
+</script>
+</body>
+</html>
