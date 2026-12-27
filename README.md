@@ -103,17 +103,15 @@ Handlers that do nothing, one process for client and worker, 5,000 jobs, 20 at a
 
 | | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|
-| Enqueue | 2,643 jobs/s | 3,247 jobs/s | 3,420 jobs/s |
-| Process | 1,274 jobs/s | 1,390 jobs/s | 1,322 jobs/s |
-| Wait on an idle queue, median | 70 ms | 70 ms | 70 ms |
-| Wait on an idle queue, 95th percentile | 151 ms | 171 ms | 171 ms |
+| Enqueue | 5,941 jobs/s | 5,998 jobs/s | 5,763 jobs/s |
+| Process | 2,530 jobs/s | 2,512 jobs/s | 2,475 jobs/s |
+| Wait on an idle queue, median | 76 ms | 81 ms | 79 ms |
+| Wait on an idle queue, 95th percentile | 157 ms | 165 ms | 168 ms |
 
-Expect these to vary: earlier runs the same day processed only 676 to 781 jobs/s. Other builds were running then, which is the likely reason, but I did not check it.
-
-Measured on a Windows laptop (i5-8250U, 4 cores and 8 threads, 8 GB of RAM), with Redis 6.2.14 under WSL on the same machine:
+Measured in GitHub Actions (`ubuntu-latest`) with Redis 7.4 in a container on the same machine. CI prints a new measurement on every push. On my laptop, with Redis 6.2 under WSL and other work running, it processed between 398 and 1,390 jobs/s, so measure on your own hardware:
 
 ```
-python benchmarks\throughput.py --url redis://127.0.0.1:6399/0
+python benchmarks\throughput.py --url redis://127.0.0.1:6379/0
 ```
 
 Each job costs three round trips to Redis, and safety was chosen over speed. The waiting time comes from polling.
